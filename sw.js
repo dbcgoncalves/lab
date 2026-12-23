@@ -1,7 +1,7 @@
 // Keeps the whole page on the iPhone, so it opens with no signal.
 // Change VERSION with every release: the new files are fetched together,
 // and used from the next time the page opens.
-const VERSION = '2';
+const VERSION = '3';
 const FILES = ['./', 'app.js', 'style.css', 'engine.py', 'icon.png', 'vendor/sql-wasm.js',
   'vendor/sql-wasm.wasm', 'vendor/pyodide.js', 'vendor/pyodide.asm.js', 'vendor/pyodide.asm.wasm',
   'vendor/python_stdlib.zip', 'vendor/pyodide-lock.json'];

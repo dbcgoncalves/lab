@@ -9,6 +9,7 @@
 // says so in its next snapshot, and only then is it removed from the phone.
 
 const API = 'https://api.github.com';
+const REPO = 'dbcgoncalves/lab-data';     // a code for another one is refused
 const NAMES = {runsheet: 'Runsheet', samples: 'Samples', paperflow: 'PaperFlow', acquisition: 'Bancada Acquisition',
   analysis: 'Bancada Analysis'};
 const $ = id => document.getElementById(id);
@@ -64,7 +65,7 @@ const unzip = async b => dec.decode(await pipe(b, new DecompressionStream('gzip'
 function readCode(text) {
   try {
     const c = JSON.parse(dec.decode(unb64(text.trim().split('#c=').pop())));
-    return c.r && c.t && unb64(c.k).length === 32 ? c : null;
+    return c.r === REPO && c.t && unb64(c.k).length === 32 ? c : null;
   } catch (e) { return null; }
 }
 
@@ -105,15 +106,21 @@ async function sync() {
     for (const f of tree.tree) if (f.type === 'blob') { files[f.path] = f.sha; sizes[f.path] = f.size || 0; }
     S.files = files;
     await put('files', files);
+    const bad = [];
+    let states = 0;
     for (const path of Object.keys(files)) {
       const m = path.match(/^state\/(\w+)\.bin$/);
       if (!m) continue;
       const app = m[1];
+      states++;
       if (!S.snaps[app] || S.snaps[app].sha !== files[path]) {
-        const text = await unzip(await unseal(path, await hub('GET', '/git/blobs/' + files[path], null, true)));
+        const blob = await hub('GET', '/git/blobs/' + files[path], null, true);
+        let text;       // one damaged file must not stop the other programs
+        try { text = await unzip(await unseal(path, blob)); } catch (e) { bad.push(app); continue; }
         await newSnapshot(app, files[path], text);
       }
     }
+    if (bad.length && bad.length === states) throw new Problem('The data was written with another key. Scan the code on the computer again.');
     // entries: sent once, and again if the repository lost one
     for (const op of await allOps()) {
       const path = `inbox/${op.app}/${op.name}.bin`;
@@ -129,7 +136,8 @@ async function sync() {
       }
       await putOp({...op, sent: true});
     }
-    S.problem = ''; S.offline = false;
+    S.problem = bad.length ? `The data of ${bad.map(a => NAMES[a] || a).join(', ')} on GitHub cannot be read. Open the program on the computer to send it again.` : '';
+    S.offline = false;
     pictures(files, sizes);
   } catch (e) {
     S.offline = !(e instanceof Problem);
@@ -255,6 +263,7 @@ async function route(keep) {
 }
 function show(app, page, keep) {
   const old = scrolls[location.hash] || 0;
+  current = app;
   const head = document.createElement('template');
   head.innerHTML = page.head || '';
   $('program').textContent = [...head.content.querySelectorAll('style')].map(s => s.textContent).join('\n');
@@ -262,13 +271,13 @@ function show(app, page, keep) {
   $('top').innerHTML = sub ? '<a class="back" href="#/">‹ Lab</a>' : '<a class="back" href="#" data-back>‹ Back</a>';
   const y = keep ? scrollY : old;
   answer = false;
-  $('main').innerHTML = `<h1>${esc(page.title)}</h1>` + page.body;
+  const {content, scripts} = clean(page.body);
+  $('main').innerHTML = `<h1>${esc(page.title)}</h1>`;
+  $('main').append(content);
   document.title = page.title;
   // a script in the head of a page adds listeners to the document: once only
   for (const s of head.content.querySelectorAll('script')) if (!s.src && !ranScripts.has(s.textContent)) { ranScripts.add(s.textContent); runScript(s.textContent); }
-  for (const s of $('main').querySelectorAll('script')) if (!s.src && !/json/.test(s.type)) runScript(s.textContent);
-  $('main').querySelectorAll('[onchange*="location="]').forEach(e =>
-    e.setAttribute('onchange', e.getAttribute('onchange').replace(/(window\.)?location(\.href)?\s*=\s*/g, 'labGo=')));
+  for (const s of scripts) runScript(s);
   $('main').querySelectorAll('textarea').forEach(t => {
     const fit = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 4 + 'px'; };
     t.addEventListener('input', fit); fit();
@@ -278,10 +287,26 @@ function show(app, page, keep) {
     t.addEventListener('input', count); count();
   });
   $('main').querySelectorAll('img[src]').forEach(e => { if (isFile(e.getAttribute('src'))) picture(app, e, 'src'); });
-  current = app;
   scrollTo(0, y);
 }
-function runScript(text) { const s = document.createElement('script'); s.textContent = text; document.body.append(s); s.remove(); }
+// The rules in index.html let no script inside a page run, so that a text
+// with HTML in it (a paper or a file from somebody else) can do nothing.
+// Only scripts that are in the program's own code are run, from here.
+function runScript(text) { if (py.trusted(current, text)) (0, eval)(text); }
+function clean(html) {
+  const t = document.createElement('template'), scripts = [];
+  t.innerHTML = html;
+  t.content.querySelectorAll('script').forEach(s => { if (/json/.test(s.type)) return; if (!s.src) scripts.push(s.textContent); s.remove(); });
+  t.content.querySelectorAll('iframe, object, embed, base, meta, link').forEach(e => e.remove());
+  t.content.querySelectorAll('*').forEach(e => {
+    const on = e.getAttribute('onchange') || '';        // programs before 23/12/2026
+    const to = on.match(/^location='(step\?[^'"]*)'\+this\.value$/), photo = on.match(/^(rsPhoto|sPhoto)\(this\)$/);
+    if (to) e.addEventListener('change', () => go(to[1] + e.value));
+    if (photo) e.addEventListener('change', () => window[photo[1]](e));
+    for (const a of [...e.attributes]) if (/^on/i.test(a.name)) e.removeAttribute(a.name);
+  });
+  return {content: t.content, scripts};
+}
 Object.defineProperty(window, 'labGo', {set: go});
 // links inside a page are relative to its address, as in a browser
 function rel(url) {
@@ -365,7 +390,11 @@ document.addEventListener('click', async e => {
   if (isFile(h)) {
     const img = a.querySelector('img');
     const u = img && img.src || await fileUrl(current, decodeURIComponent(rel(h).slice(5))).catch(() => null);
-    if (u) { $('main').insertAdjacentHTML('beforeend', `<div style="position:fixed;inset:0;z-index:20;background:#000;display:flex;align-items:center" onclick="this.remove()"><img src="${u}" style="width:100%;max-height:100%;object-fit:contain"></div>`); }
+    if (u) {
+      $('main').insertAdjacentHTML('beforeend', `<div style="position:fixed;inset:0;z-index:20;background:#000;display:flex;align-items:center"><img src="${esc(u)}" style="width:100%;max-height:100%;object-fit:contain"></div>`);
+      const shown = $('main').lastElementChild;
+      shown.onclick = () => shown.remove();
+    }
     return;
   }
   go(h);

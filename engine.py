@@ -187,6 +187,18 @@ def render(app, path, query):
     return json.dumps({"title": title, "body": body, "head": head})
 
 
+def trusted(app, script):
+    """The script is part of the program's code, not something in its data."""
+    pkg = _open[app].snap["package"]
+    tag = f"<script>{script}</script>"
+    for name, m in list(sys.modules.items()):
+        if name == pkg or name.startswith(pkg + "."):
+            for v in list(vars(m).values()):
+                if isinstance(v, str) and (v == script or tag in v):
+                    return True
+    return False
+
+
 def act(app, path, form, op_id, at):
     """Something typed on the phone: apply it here, and give back the entry
     that has to reach the computer (None when it was refused)."""
