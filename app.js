@@ -101,8 +101,8 @@ async function sync() {
     try { head = (await hub('GET', '/git/ref/heads/main')).object.sha; }
     catch (e) { if (e.status === 409) throw new Problem('The computer has not sent anything yet.'); throw e; }
     const tree = await hub('GET', `/git/trees/${head}?recursive=1`);
-    const files = {};
-    for (const f of tree.tree) if (f.type === 'blob') files[f.path] = f.sha;
+    const files = {}, sizes = {};
+    for (const f of tree.tree) if (f.type === 'blob') { files[f.path] = f.sha; sizes[f.path] = f.size || 0; }
     S.files = files;
     await put('files', files);
     for (const path of Object.keys(files)) {
@@ -130,6 +130,7 @@ async function sync() {
       await putOp({...op, sent: true});
     }
     S.problem = ''; S.offline = false;
+    pictures(files, sizes);
   } catch (e) {
     S.offline = !(e instanceof Problem);
     S.problem = e instanceof Problem ? e.message : e.name === 'OperationError' ?
@@ -139,6 +140,26 @@ async function sync() {
   await showBar();
   if (location.hash.length < 3) route();
   if (S.again) { S.again = false; kick(200); }
+}
+
+// pictures are fetched ahead, so that they are there with no signal
+const AHEAD = 40e6;
+let fetching = false;
+async function pictures(files, sizes) {
+  if (fetching) return;
+  fetching = true;
+  try {
+    const have = new Set((await tx('kv', 'readonly', s => s.getAllKeys())).filter(k => k.startsWith('blob:')));
+    for (const k of have) if (!files[k.slice(5)]) await del(k);
+    let room = AHEAD;
+    for (const path of Object.keys(files)) {
+      if (!path.startsWith('files/')) continue;
+      room -= sizes[path];
+      if (room < 0) break;
+      if (!have.has('blob:' + path)) await put('blob:' + path, await unseal(path, await hub('GET', '/git/blobs/' + files[path], null, true)));
+    }
+  } catch (e) { /* the next sync goes on */ }
+  fetching = false;
 }
 
 async function newSnapshot(app, sha, text) {
@@ -210,7 +231,8 @@ function dirty() {
   return [...document.querySelectorAll('#main input:not([type=hidden]):not([type=file]), #main textarea')]
     .some(e => e.type === 'checkbox' || e.type === 'radio' ? e.checked !== e.defaultChecked : e.value !== e.defaultValue);
 }
-function refreshIfIdle() { if (!dirty()) route(true); }
+let answer = false;     // the page is an answer to an entry that was not saved: keep it
+function refreshIfIdle() { if (!answer && !dirty()) route(true); }
 
 async function route(keep) {
   const turn = ++drawn;
@@ -239,26 +261,38 @@ function show(app, page, keep) {
   const sub = /^#\/\w+\/?$/.test(location.hash);
   $('top').innerHTML = sub ? '<a class="back" href="#/">‹ Lab</a>' : '<a class="back" href="#" data-back>‹ Back</a>';
   const y = keep ? scrollY : old;
+  answer = false;
   $('main').innerHTML = `<h1>${esc(page.title)}</h1>` + page.body;
   document.title = page.title;
   // a script in the head of a page adds listeners to the document: once only
   for (const s of head.content.querySelectorAll('script')) if (!s.src && !ranScripts.has(s.textContent)) { ranScripts.add(s.textContent); runScript(s.textContent); }
-  for (const s of $('main').querySelectorAll('script')) if (!s.src) runScript(s.textContent);
+  for (const s of $('main').querySelectorAll('script')) if (!s.src && !/json/.test(s.type)) runScript(s.textContent);
   $('main').querySelectorAll('[onchange*="location="]').forEach(e =>
     e.setAttribute('onchange', e.getAttribute('onchange').replace(/(window\.)?location(\.href)?\s*=\s*/g, 'labGo=')));
   $('main').querySelectorAll('textarea').forEach(t => {
     const fit = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 4 + 'px'; };
     t.addEventListener('input', fit); fit();
+    const c = $('main').querySelector('[data-count]'), lim = +t.dataset.limit;
+    if (!c || !lim) return;
+    const count = () => { const n = t.value.trim().length; c.textContent = n; c.style.color = n > lim ? 'var(--red)' : ''; };
+    t.addEventListener('input', count); count();
   });
-  $('main').querySelectorAll('[src^="file/"]').forEach(e => picture(app, e, 'src'));
+  $('main').querySelectorAll('img[src]').forEach(e => { if (isFile(e.getAttribute('src'))) picture(app, e, 'src'); });
   current = app;
   scrollTo(0, y);
 }
 function runScript(text) { const s = document.createElement('script'); s.textContent = text; document.body.append(s); s.remove(); }
 Object.defineProperty(window, 'labGo', {set: go});
+// links inside a page are relative to its address, as in a browser
+function rel(url) {
+  const h = location.hash.match(/^#\/\w+\/([^?]*)(\?.*)?$/);
+  const u = new URL(url, 'http://lab/' + (h ? h[1] + (h[2] || '') : ''));
+  return u.pathname.slice(1) + u.search;
+}
+const isFile = url => !/^[a-z]+:/i.test(url) && rel(url).startsWith('file/');
 function go(url) {
   if (/^https?:|^mailto:/.test(url)) { window.open(url, '_blank', 'noopener'); return; }
-  location.hash = '#/' + current + '/' + url.replace(/^\.?\//, '');
+  location.hash = '#/' + current + '/' + rel(url);
 }
 async function fileUrl(app, k) {
   const f = JSON.parse(py.file(app, k));
@@ -276,7 +310,7 @@ async function fileUrl(app, k) {
   return URL.createObjectURL(new Blob([bytes], {type: png ? 'image/png' : svg ? 'image/svg+xml' : bytes[0] === 0x25 ? 'application/pdf' : 'image/jpeg'}));
 }
 async function picture(app, e, attr) {
-  const k = decodeURIComponent(e.getAttribute(attr).slice(5));
+  const k = decodeURIComponent(rel(e.getAttribute(attr)).slice(5));
   e.removeAttribute(attr);
   try { const u = await fileUrl(app, k); if (u) e.setAttribute(attr, u); else e.alt = 'On the computer only'; } catch (x) { e.alt = 'Needs signal'; }
 }
@@ -287,7 +321,9 @@ let saving = Promise.resolve();
 function submit(form) {
   const data = {};
   for (const [k, v] of new FormData(form)) if (typeof v === 'string') data[k] = v.replace(/\r\n?/g, '\n');
-  const path = (form.getAttribute('action') || '').replace(/^\.?\//, '');
+  const action = form.getAttribute('action') || '';
+  if ((form.getAttribute('method') || 'get').toLowerCase() === 'get') { go((action || '.').split('?')[0] + '?' + new URLSearchParams(data)); return; }
+  const path = rel(action).split('?')[0];
   form.querySelectorAll('button').forEach(b => { b.disabled = true; });
   saving = saving.then(() => save(current, path, data)).catch(e => {
     form.querySelectorAll('button').forEach(b => { b.disabled = false; });
@@ -300,6 +336,7 @@ async function save(app, path, data) {
   if (!S.opened[app]) await openProgram(app);
   const at = Date.now(), id = rnd();
   const res = JSON.parse(py.act(app, path, JSON.stringify(data), id, at / 1000));
+  if (res.page) { scrolls[location.hash] = 0; show(app, res.page); answer = true; return; }
   if (!res.op) { route(true); throw new Error(res.why || 'refused'); }
   try { await putOp({id, app, name: String(at).padStart(14, '0') + '-' + id, entry: res.op, sent: false}); }
   catch (e) { S.opened[app] = 'old'; throw new Error('the iPhone has no room left'); }
@@ -325,9 +362,9 @@ document.addEventListener('click', async e => {
   if (a.hasAttribute('data-back')) { e.preventDefault(); history.length > 1 ? history.back() : (location.hash = '#/'); return; }
   if (h.startsWith('#')) return;
   e.preventDefault();
-  if (h.startsWith('file/')) {
+  if (isFile(h)) {
     const img = a.querySelector('img');
-    const u = img && img.src || await fileUrl(current, decodeURIComponent(h.slice(5))).catch(() => null);
+    const u = img && img.src || await fileUrl(current, decodeURIComponent(rel(h).slice(5))).catch(() => null);
     if (u) { $('main').insertAdjacentHTML('beforeend', `<div style="position:fixed;inset:0;z-index:20;background:#000;display:flex;align-items:center" onclick="this.remove()"><img src="${u}" style="width:100%;max-height:100%;object-fit:contain"></div>`); }
     return;
   }
@@ -387,6 +424,8 @@ function pageConnect(msg) {
   };
 }
 async function connect(c) {
+  // with another key the computer cannot read what was sent before: send it again
+  if (cfg && cfg.k !== c.k) for (const o of await allOps()) await putOp({...o, name: o.name + 'r', sent: false});
   await useConfig(c);
   await put('config', c);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();

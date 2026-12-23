@@ -125,6 +125,8 @@ sys.modules["sqlite3"] = _sqlite()
 for _n in ("tkinter", "tkinter.ttk", "tkinter.font", "tkinter.filedialog",
            "tkinter.messagebox"):
     sys.modules[_n] = _absent(_n)
+    if "." in _n:
+        setattr(sys.modules["tkinter"], _n.split(".")[1], sys.modules[_n])
 
 
 # ----------------------------------------------------------------- programs
@@ -151,7 +153,7 @@ class Program:
         importlib.invalidate_caches()
         for m in snap.get("absent", ()):
             sys.modules[f"{pkg}.{m}"] = _absent(f"{pkg}.{m}")
-        self.offline = importlib.import_module(pkg + ".offline")
+        self.offline = importlib.import_module(f"{pkg}.{snap.get('offline') or 'offline'}")
         self.phone = self.offline.open_phone(base + "/data", snap.get("user") or "")
         self.phone.editing = callable(getattr(self.phone, "post", None))
         try:
@@ -190,10 +192,14 @@ def act(app, path, form, op_id, at):
     that has to reach the computer (None when it was refused)."""
     p = _open[app]
     form = json.loads(form)
+    p.phone.page = None
     op = {"id": op_id, "at": at, "path": path, "form": form,
           "base": p.offline.base(p.phone, path, form)}
     why = p.offline.apply(p.phone, op)
+    # a program may answer with a page, a question for example: nothing was saved
+    page = p.phone.page if why else None
     return json.dumps({"op": None if why else op, "why": why or "",
+                       "page": page and {"title": page[0], "body": page[1]},
                        "go": p.offline.after(p.phone, op)})
 
 

@@ -11,5 +11,8 @@ key that never leaves the computer and the phone.
   [sql.js](https://github.com/sql-js/sql.js) 1.17.0 (MIT), unchanged except for
   `pyodide-lock.json`, which lists no extra packages
 
-Test: `RUNSHEET=../runsheet PY=python3 node tests/e2e.js` (needs Playwright and
-the Python package `cryptography`).
+Tests (they need Playwright and the Python package `cryptography`):
+
+- `RUNSHEET=../runsheet PY=python3 node tests/e2e.js`: Runsheet
+- `REPOS=.. PY=python3 node tests/e2e_all.js`: Samples, PaperFlow and Bancada
+  Analysis on one page
