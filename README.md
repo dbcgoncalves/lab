@@ -11,6 +11,9 @@ key that never leaves the computer and the phone.
   [sql.js](https://github.com/sql-js/sql.js) 1.17.0 (MIT), unchanged except for
   `pyodide-lock.json`, which lists no extra packages
 
+A new program needs no change here: its name comes with its data. `NAMES` in
+`app.js` only sets the order on the first page.
+
 Rules for safety (`tests/attack.js` tries to break them):
 
 - No script inside a page of a program can run (`Content-Security-Policy` in
@@ -22,6 +25,6 @@ Rules for safety (`tests/attack.js` tries to break them):
 Tests (they need Playwright and the Python package `cryptography`):
 
 - `RUNSHEET=../runsheet PY=python3 node tests/e2e.js`: Runsheet
-- `REPOS=.. PY=python3 node tests/e2e_all.js`: Samples, PaperFlow and Bancada
-  Analysis on one page
+- `REPOS=.. PY=python3 node tests/e2e_all.js`: Samples, PaperFlow, Masks and
+  Bancada Analysis on one page
 - `REPOS=.. PY=python3 node tests/attack.js`: attacks on the page

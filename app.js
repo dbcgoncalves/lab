@@ -10,8 +10,9 @@
 
 const API = 'https://api.github.com';
 const REPO = 'dbcgoncalves/lab-data';     // a code for another one is refused
-const NAMES = {runsheet: 'Runsheet', samples: 'Samples', paperflow: 'PaperFlow', acquisition: 'Bancada Acquisition',
-  analysis: 'Bancada Analysis'};
+const NAMES = {runsheet: 'Runsheet', samples: 'Samples', paperflow: 'PaperFlow', masks: 'Masks',
+  analysis: 'Bancada Analysis'};      // the order on the first page; a newer program says its own name
+const nameOf = app => NAMES[app] || (S.snaps[app] || {}).name || app;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
@@ -136,7 +137,7 @@ async function sync() {
       }
       await putOp({...op, sent: true});
     }
-    S.problem = bad.length ? `The data of ${bad.map(a => NAMES[a] || a).join(', ')} on GitHub cannot be read. Open the program on the computer to send it again.` : '';
+    S.problem = bad.length ? `The data of ${bad.map(nameOf).join(', ')} on GitHub cannot be read. Open the program on the computer to send it again.` : '';
     S.offline = false;
     pictures(files, sizes);
   } catch (e) {
@@ -173,9 +174,10 @@ async function pictures(files, sizes) {
 async function newSnapshot(app, sha, text) {
   const snap = JSON.parse(text), done = new Set(snap.applied), refused = new Set(snap.refused || []);
   await put('snap:' + app, text);
-  await put('meta:' + app, {sha, made: snap.made});
+  const meta = {sha, made: snap.made, name: String(snap.name || '')};
+  await put('meta:' + app, meta);
   for (const op of await allOps(app)) if (done.has(op.id)) await delOp(op.id);
-  S.snaps[app] = {sha, made: snap.made};
+  S.snaps[app] = meta;
   S.refused = S.refused || {};
   S.refused[app] = refused.size;
   if (S.opened[app]) { S.opened[app] = 'old'; refreshIfIdle(); }
@@ -257,7 +259,7 @@ async function route(keep) {
     show(app, page, keep);
   } catch (e) {
     $('top').innerHTML = '<a class="back" href="#/">‹ Lab</a>';
-    $('main').innerHTML = `<h1>${esc(NAMES[app] || app)}</h1><div class="card">This page could not be shown.<br><span class="small muted">${esc(String(e.message || e).slice(-400))}</span></div>`;
+    $('main').innerHTML = `<h1>${esc(nameOf(app))}</h1><div class="card">This page could not be shown.<br><span class="small muted">${esc(String(e.message || e).slice(-400))}</span></div>`;
   }
   showBar();
 }
@@ -424,9 +426,10 @@ async function pageHome() {
   $('program').textContent = '';
   $('top').innerHTML = '';
   document.title = 'Lab';
-  const apps = Object.keys(S.snaps).sort((a, b) => Object.keys(NAMES).indexOf(a) - Object.keys(NAMES).indexOf(b));
+  const place = a => (Object.keys(NAMES).indexOf(a) + 100) % 100;       // one that is not in the list goes last
+  const apps = Object.keys(S.snaps).sort((a, b) => place(a) - place(b));
   $('main').innerHTML = '<h1>Lab</h1>' + (apps.length ? '<div class="group">' + apps.map(a =>
-    `<a class="row" href="#/${a}/"><div class="grow">${esc(NAMES[a] || a)}<div class="sub">From the computer, ${when(S.snaps[a].made)}</div></div><span class="chev">›</span></a>`).join('') + '</div>' :
+    `<a class="row" href="#/${a}/"><div class="grow">${esc(nameOf(a))}<div class="sub">From the computer, ${when(S.snaps[a].made)}</div></div><span class="chev">›</span></a>`).join('') + '</div>' :
     `<div class="card muted">${S.busy ? 'Getting your data…' : 'Nothing here yet. Open the program on the computer and leave it open for a minute.'}</div>`) +
     '<div class="btns"><button class="btn" id="now">Sync now</button><button class="btn danger" id="out">Disconnect</button></div>';
   $('now').onclick = () => { $('now').disabled = true; sync().then(() => pageHome()); };
@@ -483,7 +486,7 @@ async function start() {
     else history.replaceState(null, '', location.pathname + '#/');
   }
   S.files = await get('files') || {};
-  for (const app of Object.keys(NAMES)) { const m = await get('meta:' + app); if (m) S.snaps[app] = m; }
+  for (const k of await tx('kv', 'readonly', s => s.getAllKeys())) if (String(k).startsWith('meta:')) S.snaps[k.slice(5)] = await get(k);
   await route();
   sync().then(() => { if (Object.keys(S.snaps).length) engine().catch(() => {}); });
 }
