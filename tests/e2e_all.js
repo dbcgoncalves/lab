@@ -1,4 +1,4 @@
-// Samples, PaperFlow and Bancada Analysis on one Lab page, with no signal and
+// Samples, PaperFlow, Masks and Bancada Analysis on one Lab page, with no signal and
 // with changes on both sides.
 //   REPOS=/folder/with/the/repositories PY=python3 node tests/e2e_all.js [folder for screenshots]
 const {chromium, devices} = require('playwright'), {spawn} = require('child_process'), http = require('http'), fs = require('fs'), path = require('path');
@@ -18,7 +18,8 @@ const M = async code => { mac.stdin.write(code.replace(/\n/g, ' ') + '\n'); cons
 let n = 0; const ok = (c, t) => { n++; if (!c) throw new Error('FAILED: ' + t); console.log('ok', t); };
 (async () => {
   const info = await next(), sent = await M('sync_all()');
-  ok(sent === true, 'the computer sends the three programs ' + (sent === true ? '' : sent));
+  ok(sent === true, 'the computer sends the four programs ' + (sent === true ? '' : sent));
+  ok(await M('sync_new()') === true, 'and one that the page was not made for');
   const b = await chromium.launch(), ctx = await b.newContext({...devices['iPhone 14 Pro'], defaultBrowserType: undefined, timezoneId: 'Europe/Lisbon'});
   let net = true;
   await ctx.route('https://api.github.com/**', async r => {
@@ -37,6 +38,7 @@ let n = 0; const ok = (c, t) => { n++; if (!c) throw new Error('FAILED: ' + t); 
   const open = async h => { await p.goto(base + '#/' + h); await pause(700); }, text = () => p.locator('#main').innerText();
   const has = async (t, what) => { const x = await text(); ok(x.toLowerCase().includes(t.toLowerCase()), what + (x.toLowerCase().includes(t.toLowerCase()) ? '' : ': ' + x.slice(0, 300))); };
   await p.waitForSelector('text=Bancada Analysis', {timeout: 30000}); await shot('all-home');
+  ok((await text()).trimEnd().split('\n').some(x => x === 'New Tool'), 'a new program is listed by its own name');
   await p.evaluate(() => navigator.serviceWorker.ready); await pause(2500);
   net = false; hosting = false; await ctx.setOffline(true); await p.reload();      // no signal from here
 
@@ -68,14 +70,21 @@ let n = 0; const ok = (c, t) => { n++; if (!c) throw new Error('FAILED: ' + t); 
   await act('[data-act=in]'); await open('analysis/'); await act(`a.row >> nth=0`); ok(/#\/analysis\/s\//.test(p.url()), 'a sample'); await act('a.row >> nth=0'); ok(/#\/analysis\/m\/\d+$/.test(p.url()), 'and a measurement of it');
   ok(await p.locator('#main form').count() === 0, 'Bancada has nothing to change');
 
+  await open(''); ok((await text()).includes('New Tool'), 'the new program is still listed with no signal');
+  await p.click('a.row:has-text("Masks")'); await p.waitForSelector('text=Crossed ellipses', {timeout: 40000}); await act('a.row:has-text("Crossed")'); await pause(600);
+  ok(await p.locator('#main img[src^="blob:"]').count() === 2, 'the whole mask and its element show with no signal'); await has('Element, close up', 'close up'); await has('No problem found', 'checks'); await shot('masks');
+  await p.fill('textarea[name=text]', 'Written, dose 110'); await act('button:has-text("Add the note")'); await has('Written, dose 110', 'the note is there at once'); await p.evaluate(() => scrollTo(0, 700)); await shot('masks-note');
+  await open('newtool/'); await p.waitForSelector('text=Crossed ellipses', {timeout: 20000}); ok(true, 'the new program opens');
+
   // meanwhile on the computer
   await M(`st.update("samples", s1, next="anneal", location="box 3")`); await M(`change(lambda q: q["meta"].update(working_title="Pillars, from the Mac", journal="APL"))`);
-  await p.reload(); await p.waitForSelector('#bar:not([hidden])'); const waiting = await p.locator('#bar').innerText(); ok(/9 entries saved/.test(waiting), waiting);
+  await p.reload(); await p.waitForSelector('#bar:not([hidden])'); const waiting = await p.locator('#bar').innerText(); ok(/10 entries saved/.test(waiting), waiting);
   net = true; await ctx.setOffline(false); await pause(4000); const r = await M('sync_all()'); ok(r === true, 'the computer takes them ' + (r === true ? '' : r));
-  ok(!(await M('[x.refused() for x in (sam, pap, ana)] != [[], [], []]')), 'none refused');
+  ok(!(await M('any(x.refused() for x in ALL)')), 'none refused');
   ok(await M('[(s["status"], s["next"], s["location"], s["conflicts"][0]["phone"]) for s in [st.sample(s1)]] == [("process", "anneal", "box 3", "mill 200 s")]'), 'sample: status taken, next step on both sides kept twice');
   ok(await M('any("L2 exposed" in r["text"] for r in st.all("log")) and len(st.files(s1)) == 2'), 'note and photo arrived');
   ok(await M('[(q["meta"]["journal"], q["meta"]["deadline"], q["meta"]["working_title"], q["three_point"]["value"], q["slides"][-1]["title"], q["phone_versions"][0]["text"]) for q in [read()]] == [("APL", "2027-03-31", "Pillars, from the Mac", "Largest TMR", "Made offline", "Pillars, from the phone")]'), 'paper: everything there, the title on both sides kept twice');
+  ok(await M('ms.load(mask)["notes"].endswith(": Written, dose 110")'), 'the note is in the mask on the computer');
   ok(await M('len(LIB.scan())') === 2, 'the new paper'); ok(await M('len(lib.rows())') === info.n, 'Bancada as it was');
   ok(!(await M('any(w in x for w in (b"MS1", b"Pillars", b"SQLite", b"def ") for k, x in repo.blobs.items() if k not in repo.files().values() or not repo.files().get("README.md") == k)')), 'nothing readable on GitHub');
   await p.evaluate(() => labSync()); await pause(3000);
