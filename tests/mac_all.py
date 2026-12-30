@@ -43,6 +43,7 @@ ms = MaskStore(tmp / "masks"); arr = {"nx": 6, "ny": 6, "dx": 200, "dy": 180}
 mask = ms.save({"name": "Crossed ellipses", "layers": ["Pillar"], "area": [1200, 1100], "min_feature": 0.8, "cells": [{"name": "TOP", "items": [{"type": "cell", "cell": "Element", "array": arr}]}, {"name": "Element", "items": [{"type": "ellipse", "layer": "Pillar", "w": 16, "h": 2, "rot": a} for a in (0, 90)]}]})["id"]
 mapp = types.SimpleNamespace(store=ms, pictures=MP.Pictures(tmp / "mpics"), add_note=ms.add_note)
 mas = LS4.Sync("masks", O4.Adapter(mapp, MasksPhone(mapp)))
+for r in ms.all(): mapp.pictures.get(r["design"])       # drawn already
 ALL = (sam, pap, ana, mas)
 def sync_all(): return [s.once(force=True) for s in ALL] == [True] * 4 or [s.error or s.status for s in ALL]
 new = LS4.Sync("newtool", O4.Adapter(mapp, MasksPhone(mapp)))       # a program that the page does not know
